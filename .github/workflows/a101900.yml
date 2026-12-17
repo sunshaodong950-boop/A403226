@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Install Lean and check the file
@@ -21,4 +21,16 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           export PATH="$HOME/.elan/bin:$PATH"
           lean --version
-          lean -DwarningAsError=true A101900.lean
+          lean -DwarningAsError=true -o A101900.olean A101900.lean | tee "$RUNNER_TEMP/core.log"
+          if grep -q 'sorryAx' "$RUNNER_TEMP/core.log"; then exit 1; fi
+      - name: Check the Mathlib finite-set statement
+        working-directory: A101900/Lean
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.elan/bin:$PATH"
+          export PROOF_DIR="$PWD"
+          git clone --depth 1 --branch v4.19.0 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib"
+          cd "$RUNNER_TEMP/mathlib"
+          lake exe cache get Mathlib/Data/Finset/Card.lean
+          lake env bash -c 'export LEAN_PATH="$PROOF_DIR:$LEAN_PATH"; lean "$PROOF_DIR/Finite.lean"' | tee "$RUNNER_TEMP/math.log"
+          if grep -q 'sorryAx' "$RUNNER_TEMP/math.log"; then exit 1; fi
