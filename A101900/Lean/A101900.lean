@@ -29,7 +29,7 @@ theorem sc {n : Nat} {f g : V} (h : ∀ i, i < n → f i = g i) : sm n f = sm n 
 theorem sf (n : Nat) (f : V) : sm (n+1) f = f 0 + sm n (fun i => f (i+1)) := by
   induction n with
   | zero => simp [sm]
-  | succ n ih => rw [sm, ih, sm n.succ]; omega
+  | succ n ih => rw [sm, ih, sm]; omega
 
 theorem sa (n : Nat) (f g : V) :
     sm n (fun i => f i + g i) = sm n f + sm n g := by
@@ -186,8 +186,8 @@ theorem splitLast (v : V) (n : Nat) (p : Test) :
     have prev : F v (n+1) = F (tail v) n + B (F v) n := by
       unfold F
       rw [ih one]
-      cases n <;> simp [B, suffixRun, one, Function.comp_def, F]
-    rw [run, ih, h, testAdd, constantTest, suffixSplit, run (tail v) (n+1)]
+      cases n <;> simp [B, suffixRun, one, Function.comp_def, F] <;> rfl
+    rw [run, ih, h, testAdd, constantTest, suffixSplit, run]
     simp only [Function.comp_apply, upEmpty, tail, prev, Int.add_mul]
     omega
 
@@ -198,9 +198,297 @@ theorem fundamental (v : V) : F v = plus (B v) (S (B (F v))) := by
   | succ n =>
     change run v (n+1) one = F (tail v) n + B (F v) n
     rw [splitLast]
-    cases n <;> simp [suffixRun, B, F, one, Function.comp_def]
+    cases n <;> simp [suffixRun, B, F, one, Function.comp_def] <;> rfl
 
+/- Lower triangular operators. All identities below are pointwise, so
+   no topology or infinite series is required. -/
+theorem Fadd (v w : V) : F (plus v w) = plus (F v) (F w) :=
+  funext fun n => runAdd v w n one
+theorem Fscale (a : Int) (v : V) : F (scale a v) = scale a (F v) :=
+  funext fun n => runScale a v n one
+theorem Badd (v w : V) : B (plus v w) = plus (B v) (B w) := by
+  funext n
+  cases n with
+  | zero => rfl
+  | succ n => exact runAdd (tail v) (tail w) n one
+theorem Sadd (v w : V) : S (plus v w) = plus (S v) (S w) := by
+  funext n
+  cases n <;> simp [plus, S]
+theorem BS (v : V) : B (S v) = S (F v) := by
+  funext n
+  cases n <;> rfl
 
-#print axioms fundamental
+def G : Nat → V → V
+  | 0 => B
+  | k+1 => fun v => tail (G k (S v))
+
+def X (k : Nat) (v : V) := S (G k v)
+theorem G1 (v : V) : G 1 v = F v := by rw [G, G, BS]; rfl
+
+theorem Gext (k : Nat) (v w : V) (n : Nat)
+    (h : ∀ i, i ≤ n → v i = w i) : G k v n = G k w n := by
+  induction k generalizing n v w with
+  | zero =>
+    cases n with
+    | zero => exact h 0 (by omega)
+    | succ n => exact runExt (tail v) (tail w) n one (fun i hi => h (i+1) (by omega))
+  | succ k ih =>
+    apply ih (S v) (S w) (n+1)
+    intro i hi
+    cases i with
+    | zero => rfl
+    | succ i => exact h i (by omega)
+
+theorem Xext (k : Nat) (v w : V) (n : Nat)
+    (h : ∀ i, i < n → v i = w i) : X k v n = X k w n := by
+  cases n with
+  | zero => rfl
+  | succ n => exact Gext k v w n (fun i hi => h i (by omega))
+
+theorem Gadd (k : Nat) (v w : V) :
+    G k (plus v w) = plus (G k v) (G k w) := by
+  induction k generalizing v w with
+  | zero => exact Badd v w
+  | succ k ih => rw [G, Sadd, ih]; rfl
+
+theorem Xadd (k : Nat) (v w : V) :
+    X k (plus v w) = plus (X k v) (X k w) := by
+  unfold X
+  rw [Gadd, Sadd]
+
+theorem GS (k : Nat) (v : V) : G k (S v) = S (G (k+1) v) := by
+  funext n
+  cases n with
+  | succ n => rfl
+  | zero =>
+    have h : G k (plus (S v) (S v)) 0 = G k (S v) 0 := by
+      apply Gext
+      intro i hi
+      have : i = 0 := by omega
+      simp [this, plus, S]
+    rw [Gadd] at h
+    simp only [plus, S] at h ⊢
+    omega
+
+theorem XS (k : Nat) (v : V) : X k (S v) = S (X (k+1) v) := by
+  unfold X
+  rw [GS]
+
+theorem recur (k : Nat) (v : V) :
+    G (k+1) v = plus (G k v) (X k (G (k+1) v)) := by
+  induction k generalizing v with
+  | zero => rw [G1]; exact fundamental v
+  | succ k ih =>
+    have h := ih (S v)
+    rw [GS, GS k, XS, ← Sadd] at h
+    exact congrArg tail h
+
+theorem xRecur (k : Nat) (v : V) :
+    X (k+2) v = plus (X (k+1) v) (X k (X (k+2) v)) := by
+  change S (G (k+2) v) = plus _ (X k (S (G (k+2) v)))
+  rw [XS, recur (k+1) v, Sadd]
+  rw [← recur (k+1) v]
+  rfl
+
+theorem uniq (k : Nat) (a u v : V) (hu : u = plus a (X k u))
+    (hv : v = plus a (X k v)) : u = v := by
+  funext n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    exact (congrFun hu n).trans ((congrArg (fun x => a n + x)
+      (Xext k u v n ih)).trans (congrFun hv n).symm)
+
+theorem intertwine0 (v : V) : F (X 0 v) = X 1 (F v) := by
+  funext n
+  induction n using Nat.strongRecOn generalizing v with
+  | ind n ih =>
+    have h : X 0 (F (X 0 v)) n = X 0 (X 1 (F v)) n :=
+      Xext 0 _ _ n (fun i hi => ih i hi v)
+    have h' : X 1 (X 0 (F v)) n = X 0 (X 1 (F v)) n := by
+      change S (G 1 (X 0 (F v))) n = X 0 (S (G 1 (F v))) n
+      rw [XS, G1, G1]
+      cases n with
+      | zero => rfl
+      | succ n => exact ih n (by omega) (F v)
+    have hb : B (X 0 v) = X 1 (B v) := by
+      rw [X, G, BS, X, G1]
+    have left := congrFun (fundamental (X 0 v)) n
+    change F (X 0 v) n = B (X 0 v) n + X 0 (F (X 0 v)) n at left
+    rw [left, hb, h, ← h']
+    have right := congrArg (X 1) (fundamental v)
+    rw [Xadd] at right
+    exact (congrFun right n).symm
+
+theorem comm01 (v : V) : X 0 (X 1 v) = X 1 (X 0 v) := by
+  change X 0 (S (G 1 v)) = S (G 1 (X 0 v))
+  rw [XS, G1, G1, intertwine0]
+
+def Comm (i j : Nat) := ∀ v, X i (X j v) = X j (X i v)
+
+theorem commNext (i j : Nat) (ha : Comm i j) (hb : Comm i (j+1)) :
+    Comm i (j+2) := by
+  intro v
+  apply uniq j (X (j+1) (X i v))
+  · have h := congrArg (X i) (xRecur j v)
+    rw [Xadd, ha, hb] at h
+    exact h
+  · exact xRecur j (X i v)
+
+theorem commAll (i : Nat) (a : Comm i 0) (b : Comm i 1) (j : Nat) : Comm i j := by
+  suffices h : Comm i j ∧ Comm i (j+1) from h.1
+  induction j with
+  | zero => exact ⟨a, b⟩
+  | succ j ih => exact ⟨ih.2, commNext i j ih.1 ih.2⟩
+
+theorem intertwine (k : Nat) (v : V) : F (X k v) = X (k+1) (F v) := by
+  have h := commAll 1 (fun w => (comm01 w).symm) (fun _ => rfl) k v
+  change S (G 1 (X k v)) = X k (S (G 1 v)) at h
+  rw [XS, G1, G1] at h
+  exact congrArg tail h
+
+def col (k : Nat) := G (k+1) e
+
+theorem columns (k : Nat) : col (k+1) = F (col k) := by
+  induction k with
+  | zero =>
+    have h : col 0 = F e := G1 e
+    apply uniq 1 (col 0)
+    · exact recur 1 e
+    · have he : B e = e := by
+        funext n
+        cases n with
+        | zero => rfl
+        | succ n =>
+          have z := congrFun (Fscale 0 e) n
+          simpa [scale, tail, e, B, show tail e = (fun _ => (0:Int)) by rfl] using z
+      have hv : col 0 = plus e (X 0 (col 0)) := by
+        have ht := recur 0 e
+        rw [show G 0 e = e from he] at ht
+        exact ht
+      have hh := congrArg F hv
+      rw [Fadd, intertwine, ← h] at hh
+      exact hh
+  | succ k ih =>
+    apply uniq (k+2) (col (k+1))
+    · exact recur (k+2) e
+    · have hh := congrArg F (recur (k+1) e)
+      rw [Fadd, intertwine] at hh
+      rw [← ih] at hh
+      exact hh
+
+def unit (k : Nat) : V := fun i => if i = k then 1 else 0
+
+theorem unitS (k : Nat) : unit (k+1) = S (unit k) := by
+  funext i
+  cases i <;> simp [unit, S]
+
+theorem unit0 : unit 0 = e := by funext i; cases i <;> simp [unit, e]
+
+theorem shifted (k r n : Nat) :
+    G r (unit k) (n+k) = G (r+k) e n := by
+  induction k generalizing r with
+  | zero => rw [unit0]; rfl
+  | succ k ih =>
+    rw [unitS, GS]
+    change G (r+1) (unit k) (n+k) = _
+    rw [ih, show r+1+k = r+(k+1) by omega]
+
+theorem entry (k n : Nat) : F (unit k) (n+k) = col k n := by
+  rw [← G1, shifted, Nat.add_comm 1 k]; rfl
+
+theorem zeroRun (n : Nat) (p : Test) : run (fun _ => 0) n p = 0 := by
+  simpa [scale] using runScale 0 e n p
+
+theorem before (k n : Nat) (p : Test) (h : n < k) : run (unit k) n p = 0 := by
+  rw [← zeroRun n p]
+  apply runExt
+  intro i hi
+  simp [unit, show i ≠ k by omega]
+
+theorem atUnit (n : Nat) (p : Test) : run (unit n) n p = p empty := by
+  cases n with
+  | zero => simp [run, unit]
+  | succ n => rw [run, before _ _ _ (by omega)]; simp [unit]
+
+theorem expand (v : V) (n : Nat) (p : Test) :
+    run v n p = sm (n+1) (fun j => run (unit j) n p * v j) := by
+  induction n generalizing p with
+  | zero => simp [sm, run, unit, Int.mul_comm]
+  | succ n ih =>
+    rw [sm, atUnit, run, ih]
+    have h : sm (n+1) (fun j => run (unit j) (n+1) p * v j) =
+        sm (n+1) (fun j => run (unit j) n (step n p) * v j) := by
+      apply sc
+      intro i hi
+      rw [run]
+      simp [unit, show n+1 ≠ i by omega]
+    rw [h, Int.mul_comm (v (n+1)), Int.add_comm]
+
+def R (n k : Nat) := F (unit k) n
+theorem positive (n k : Nat) :
+    R (n+(k+1)) (k+1) = sm (n+1) (fun j => R n j * R (j+k) k) := by
+  unfold R
+  rw [entry, columns]
+  change run (col k) n one = _
+  rw [expand]
+  apply sc
+  intro j _
+  rw [entry]; rfl
+
+def alt (n : Nat) : Int := (-1)^n
+
+theorem Be : B e = e := by
+  funext n
+  cases n with
+  | zero => rfl
+  | succ n => exact zeroRun n one
+
+theorem alternating : F alt = e := by
+  have ht : tail alt = scale (-1) alt := by
+    funext n; simp [tail, alt, scale, Int.pow_succ, Int.mul_comm]
+  funext n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    cases n with
+    | zero => simp [F, run, alt, one, e]
+    | succ n =>
+      have h : B (F alt) n = B e n := Gext 0 _ _ n (fun i hi => ih i (by omega))
+      have eqn := congrFun (fundamental alt) (n+1)
+      change F alt (n+1) = F (tail alt) n + B (F alt) n at eqn
+      rw [eqn, ht, Fscale, h, Be, ih n (by omega)]
+      simp [scale, e]
+
+#check List.mem_iff_append
+#check List.map_eq_append_iff
+#check List.map_eq_cons_iff
+#check List.append_inj
+#check List.nodup_flatMap
+#check List.nodup_map
+#check List.nodup_cons
+#check List.Nodup.map
+#check List.nodup_append
+#check List.pairwise_append
+#check List.nodup_range
+#check List.range_succ
+#check List.Nodup.sublist
+#check List.mem_append
+#check Int.mul_left_comm
+#check Int.mul_right_comm
+#check Int.pow_add
+#check Int.natAbs_of_nonneg
+#check List.Nodup.length_le_of_subset
+#check List.Nodup.erase
+#check List.Pairwise.imp
+#check List.length_filter
+#check List.length_flatMap
+#check List.map_flatMap
+#check List.sum_append
+#check List.sum_map_mul_right
+#check List.flatMap_append
+#check List.map_inj_left
+#check List.map_injective
+#check List.nodup_iff_count_le_one
+#check List.map_congr_left
+
 end
 end A101900
