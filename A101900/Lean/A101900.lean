@@ -679,11 +679,11 @@ def shrink (d x : Nat) := if x < d then x else x-1
 
 theorem undo (d x : Nat) : shrink d (bump d x) = x := by
   unfold shrink bump
-  split <;> split <;> omega
+  split <;> (try split) <;> omega
 
 theorem redo (d x : Nat) (hx : x ≠ d) : bump d (shrink d x) = x := by
   unfold bump shrink
-  split <;> split <;> omega
+  split <;> (try split) <;> omega
 
 theorem mapND {α β : Type} (f : α → β) (p : List α) (h : p.Nodup)
     (hf : ∀ x ∈ p, ∀ y ∈ p, f x = f y → x = y) : (p.map f).Nodup := by
@@ -802,11 +802,97 @@ theorem permsND (n : Nat) : (perms n).Nodup := by
       obtain ⟨b,_,rfl⟩ := List.mem_map.mp hq'
       exact hp ((insInj he).1.symm ▸ hq)
 
+/- Sum terminal weights over just the qualifying permutations. -/
+def total (f : Word → Int) : List Word → Int
+  | [] => 0
+  | p::ps => f p + total f ps
+
+theorem totalAppend (f : Word → Int) (ps qs : List Word) :
+    total f (ps ++ qs) = total f ps + total f qs := by
+  induction ps <;> simp_all [total,Int.add_assoc]
+
+theorem totalRange (p : Word) (f : Word → Int) (m : Nat) :
+    total f ((List.range m).map (ins p)) = sm m (fun d => f (ins p d)) := by
+  induction m with
+  | zero => simp [total,sm]
+  | succ m ih => rw [List.range_succ,List.map_append,totalAppend,ih,sm]; simp [total]
+
+def weight (t : Test) (p : Word) := if Good p then t (state p) else 0
+
+theorem totalChildren (n : Nat) (t : Test) (p : Word) (hp : IsPerm n p) :
+    total (weight t) (children n p) = weight (step n t) p := by
+  rw [children,totalRange]
+  by_cases h : Good p
+  · rw [weight, if_pos h,step]
+    apply sc
+    intro d hd
+    have he := insertRule n d p (fun i hi => (hp.2 i).mpr hi) (by omega)
+    simp [weight, he,h,stateIns]
+  · have hh : weight (step n t) p = 0 := if_neg h
+    rw [hh, ← sz (n+1)]
+    apply sc
+    intro d hd
+    have he := insertRule n d p (fun i hi => (hp.2 i).mpr hi) (by omega)
+    simp [weight,he,h]
+
+theorem totalStep (n : Nat) (t : Test) (ps : List Word) (h : ∀ p ∈ ps, IsPerm n p) :
+    total (weight t) (ps.flatMap (children n)) = total (weight (step n t)) ps := by
+  induction ps with
+  | nil => rfl
+  | cons p ps ih =>
+    rw [List.flatMap_cons,totalAppend,totalChildren n t p (h p (by simp)),
+      ih (fun q hq => h q (by simp [hq])),total]
+
+theorem countRun (n : Nat) (t : Test) :
+    total (weight t) (perms n) = run e n t := by
+  induction n generalizing t with
+  | zero =>
+    have hh : state [] = empty := by funext i; simp [state, empty]
+    simp [perms,total,weight,Good,hh,run,e]
+  | succ n ih =>
+    rw [perms,totalStep n t _ (fun p hp => (memPerms n p).mp hp),ih,run]
+    simp [e]
+
+def count (n : Nat) := ((perms n).filter (fun p => decide (Good p))).length
+
+theorem totalOne (ps : List Word) :
+    total (weight one) ps = (((ps.filter (fun p => decide (Good p))).length : Nat) : Int) := by
+  induction ps with
+  | nil => simp [total]
+  | cons p ps ih =>
+    by_cases hp : Good p <;> simp [total,weight,hp,one,ih] <;> omega
+
+theorem counted (n : Nat) : R n 0 = (count n : Int) := by
+  rw [R,unit0,F,← countRun,totalOne]
+  rfl
+
+/-- The full statement, for every size and every solution of the
+    signed triangular recurrence, including the empty permutation. -/
+theorem baril_weiner (T : Nat → Nat → Int) (h : Hanna T) (n : Nat) :
+    (count n : Int) = (-1 : Int)^n * T n 0 ∧ count n = (T n 0).natAbs := by
+  have ht : T n 0 = alt n * (count n : Int) := by
+    rw [unique T h n 0 (by omega),U,counted,Nat.sub_zero]
+  have ha : (alt n).natAbs = 1 := by
+    clear ht
+    induction n with
+    | zero => simp [alt]
+    | succ n ih =>
+      have hn : alt (n+1) = -alt n := by simp [alt,Int.pow_succ]
+      rw [hn,Int.natAbs_neg]
+      exact ih
+  constructor
+  · change _ = alt n * T n 0
+    rw [ht,← Int.mul_assoc,altSq,Int.one_mul]
+  · rw [ht,Int.natAbs_mul,ha,Nat.one_mul]
+    omega
+
 #print axioms hannaU
 #print axioms unique
 #print axioms insertRule
 #print axioms memPerms
 #print axioms permsND
+#print axioms counted
+#print axioms baril_weiner
 
 end
 end A101900
