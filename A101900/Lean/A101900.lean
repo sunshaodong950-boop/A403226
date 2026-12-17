@@ -223,7 +223,7 @@ def G : Nat → V → V
   | k+1 => fun v => tail (G k (S v))
 
 def X (k : Nat) (v : V) := S (G k v)
-theorem G1 (v : V) : G 1 v = F v := by rw [G, G, BS]; rfl
+theorem G1 (v : V) : G 1 v = F v := by change tail (B (S v)) = _; rw [BS]; rfl
 
 theorem Gext (k : Nat) (v w : V) (n : Nat)
     (h : ∀ i, i ≤ n → v i = w i) : G k v n = G k w n := by
@@ -249,7 +249,7 @@ theorem Gadd (k : Nat) (v w : V) :
     G k (plus v w) = plus (G k v) (G k w) := by
   induction k generalizing v w with
   | zero => exact Badd v w
-  | succ k ih => rw [G, Sadd, ih]; rfl
+  | succ k ih => change tail (G k (S (plus v w))) = _; rw [Sadd, ih]; rfl
 
 theorem Xadd (k : Nat) (v w : V) :
     X k (plus v w) = plus (X k v) (X k w) := by
@@ -348,22 +348,25 @@ theorem intertwine (k : Nat) (v : V) : F (X k v) = X (k+1) (F v) := by
 
 def col (k : Nat) := G (k+1) e
 
+theorem zeroRun (n : Nat) (p : Test) : run (fun _ => 0) n p = 0 := by
+  have h : scale 0 e = (fun _ => 0) := by funext i; simp [scale]
+  simpa [h] using runScale 0 e n p
+
+theorem Be : B e = e := by
+  funext n
+  cases n with
+  | zero => rfl
+  | succ n => exact zeroRun n one
+
 theorem columns (k : Nat) : col (k+1) = F (col k) := by
   induction k with
   | zero =>
     have h : col 0 = F e := G1 e
     apply uniq 1 (col 0)
     · exact recur 1 e
-    · have he : B e = e := by
-        funext n
-        cases n with
-        | zero => rfl
-        | succ n =>
-          have z := congrFun (Fscale 0 e) n
-          simpa [scale, tail, e, B, show tail e = (fun _ => (0:Int)) by rfl] using z
-      have hv : col 0 = plus e (X 0 (col 0)) := by
+    · have hv : col 0 = plus e (X 0 (col 0)) := by
         have ht := recur 0 e
-        rw [show G 0 e = e from he] at ht
+        rw [show G 0 e = e from Be] at ht
         exact ht
       have hh := congrArg F hv
       rw [Fadd, intertwine, ← h] at hh
@@ -373,6 +376,7 @@ theorem columns (k : Nat) : col (k+1) = F (col k) := by
     · exact recur (k+2) e
     · have hh := congrArg F (recur (k+1) e)
       rw [Fadd, intertwine] at hh
+      unfold col at ih
       rw [← ih] at hh
       exact hh
 
@@ -395,9 +399,6 @@ theorem shifted (k r n : Nat) :
 
 theorem entry (k n : Nat) : F (unit k) (n+k) = col k n := by
   rw [← G1, shifted, Nat.add_comm 1 k]; rfl
-
-theorem zeroRun (n : Nat) (p : Test) : run (fun _ => 0) n p = 0 := by
-  simpa [scale] using runScale 0 e n p
 
 theorem before (k n : Nat) (p : Test) (h : n < k) : run (unit k) n p = 0 := by
   rw [← zeroRun n p]
@@ -437,12 +438,6 @@ theorem positive (n k : Nat) :
 
 def alt (n : Nat) : Int := (-1)^n
 
-theorem Be : B e = e := by
-  funext n
-  cases n with
-  | zero => rfl
-  | succ n => exact zeroRun n one
-
 theorem alternating : F alt = e := by
   have ht : tail alt = scale (-1) alt := by
     funext n; simp [tail, alt, scale, Int.pow_succ, Int.mul_comm]
@@ -455,40 +450,107 @@ theorem alternating : F alt = e := by
       have h : B (F alt) n = B e n := Gext 0 _ _ n (fun i hi => ih i (by omega))
       have eqn := congrFun (fundamental alt) (n+1)
       change F alt (n+1) = F (tail alt) n + B (F alt) n at eqn
-      rw [eqn, ht, Fscale, h, Be, ih n (by omega)]
+      rw [eqn, ht, Fscale, h, Be, scale, ih n (by omega)]
       simp [scale, e]
 
-#check List.mem_iff_append
-#check List.map_eq_append_iff
-#check List.map_eq_cons_iff
-#check List.append_inj
-#check List.nodup_flatMap
-#check List.nodup_map
-#check List.nodup_cons
-#check List.Nodup.map
-#check List.nodup_append
-#check List.pairwise_append
-#check List.nodup_range
-#check List.range_succ
-#check List.Nodup.sublist
-#check List.mem_append
-#check Int.mul_left_comm
-#check Int.mul_right_comm
-#check Int.pow_add
-#check Int.natAbs_of_nonneg
-#check List.Nodup.length_le_of_subset
-#check List.Nodup.erase
-#check List.Pairwise.imp
-#check List.length_filter
-#check List.length_flatMap
-#check List.map_flatMap
-#check List.sum_append
-#check List.sum_map_mul_right
-#check List.flatMap_append
-#check List.map_inj_left
-#check List.map_injective
-#check List.nodup_iff_count_le_one
-#check List.map_congr_left
+/- Hanna's signed recurrence. Positive columns are indexed by offset
+   n and column k+1 so the upper sum index is always exactly n. -/
+structure Hanna (T : Nat → Nat → Int) : Prop where
+  start : T 0 0 = 1
+  row : ∀ n, sm (n+2) (T (n+1)) = 0
+  column : ∀ n k, T (n+(k+1)) (k+1) =
+    sm (n+1) (fun j => T n j * T (j+k) k)
+
+def U (n k : Nat) : Int := alt (n-k) * R n k
+
+theorem altSq (n : Nat) : alt n * alt n = 1 := by
+  induction n with
+  | zero => simp [alt]
+  | succ n ih =>
+    have h : alt (n+1) = -alt n := by simp [alt, Int.pow_succ]
+    rw [h, Int.neg_mul_neg, ih]
+
+theorem signs (n j : Nat) (h : j ≤ n) : alt (n-j) * alt j = alt n := by
+  have add (a b : Nat) : alt a * alt b = alt (a+b) := by
+    induction b with
+    | zero => simp [alt]
+    | succ b ih =>
+      unfold alt at *
+      rw [Int.pow_succ, ← Int.mul_assoc, ih, ← Int.pow_succ]
+  rw [add, Nat.sub_add_cancel h]
+
+theorem signRow (n j : Nat) (h : j ≤ n) : alt (n-j) = alt n * alt j := by
+  calc
+    _ = alt (n-j) * (alt j * alt j) := by rw [altSq, Int.mul_one]
+    _ = _ := by rw [← Int.mul_assoc, signs n j h]
+
+theorem hannaU : Hanna U := by
+  constructor
+  · simp [U, R, F, run, unit, alt, one]
+  · intro n
+    have h := expand alt (n+1) one
+    change F alt (n+1) = sm (n+2) (fun j => R (n+1) j * alt j) at h
+    rw [alternating] at h
+    have hz : sm (n+2) (fun j => R (n+1) j * alt j) = 0 := h.symm
+    calc
+      _ = sm (n+2) (fun j => alt (n+1) * (R (n+1) j * alt j)) := by
+        apply sc
+        intro j hj
+        unfold U
+        rw [signRow _ _ (by omega), Int.mul_assoc, Int.mul_comm (alt j)]
+      _ = 0 := by rw [sl, hz, Int.mul_zero]
+  · intro n k
+    unfold U
+    rw [Nat.add_sub_cancel, positive, ← sl]
+    apply sc
+    intro j hj
+    rw [Nat.add_sub_cancel, ← signs n j (by omega), Int.mul_assoc, Int.mul_assoc,
+        Int.mul_left_comm (alt j)]
+
+theorem unique (T : Nat → Nat → Int) (h : Hanna T) (m : Nat) :
+    ∀ k, k ≤ m → T m k = U m k := by
+  induction m using Nat.strongRecOn with
+  | ind m ih =>
+    cases m with
+    | zero =>
+      intro k hk
+      have : k = 0 := by omega
+      rw [this, h.start, hannaU.start]
+    | succ m =>
+      have pos : ∀ k, k ≤ m → T (m+1) (k+1) = U (m+1) (k+1) := by
+        intro k hk
+        rw [show m+1 = m-k+(k+1) by omega, h.column, hannaU.column]
+        apply sc
+        intro j hj
+        rw [ih (m-k) (by omega) j (by omega), ih (j+k) (by omega) k (by omega)]
+      intro k hk
+      cases k with
+      | succ k => exact pos k (by omega)
+      | zero =>
+        have ht := h.row m
+        have hu := hannaU.row m
+        rw [sf] at ht hu
+        have heq : sm (m+1) (fun j => T (m+1) (j+1)) =
+            sm (m+1) (fun j => U (m+1) (j+1)) := sc (fun j hj => pos j (by omega))
+        rw [heq] at ht
+        omega
+
+#print axioms hannaU
+#print axioms unique
+#check List.append_eq_append_iff
+#check List.cons_eq_append_iff
+#check List.pairwise_map
+#check List.reverse_append
+#check List.map_eq_nil_iff
+#check List.pairwise_cons
+#check Int.natAbs_mul
+#check Int.natAbs_neg
+#check Int.natAbs_natCast
+#check Int.natAbs_one
+#check List.filter_cons
+#check List.flatMap_cons
+#check List.mem_flatMap
+#check List.mem_map
 
 end
 end A101900
