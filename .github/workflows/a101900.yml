@@ -22,7 +22,8 @@ jobs:
           export PATH="$HOME/.elan/bin:$PATH"
           lean --version
           lean -DwarningAsError=true -o A101900.olean A101900.lean | tee "$RUNNER_TEMP/core.log"
-          if grep -q 'sorryAx' "$RUNNER_TEMP/core.log"; then exit 1; fi
+          LEAN_PATH=. lean -DwarningAsError=true -o Order.olean Order.lean | tee "$RUNNER_TEMP/order.log"
+          if grep -q 'sorryAx' "$RUNNER_TEMP/core.log" "$RUNNER_TEMP/order.log"; then exit 1; fi
       - name: Check the Mathlib finite-set statement
         working-directory: A101900/Lean
         run: |
@@ -32,5 +33,5 @@ jobs:
           git clone --depth 1 --branch v4.19.0 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib"
           cd "$RUNNER_TEMP/mathlib"
           lake exe cache get Mathlib/Data/Finset/Card.lean
-          lake env bash -c 'export LEAN_PATH="$PROOF_DIR:$LEAN_PATH"; lean "$PROOF_DIR/Finite.lean"' | tee "$RUNNER_TEMP/math.log"
+          lake env bash -c 'export LEAN_PATH="$PROOF_DIR:$LEAN_PATH"; lean -DwarningAsError=true "$PROOF_DIR/Finite.lean"' | tee "$RUNNER_TEMP/math.log"
           if grep -q 'sorryAx' "$RUNNER_TEMP/math.log"; then exit 1; fi
