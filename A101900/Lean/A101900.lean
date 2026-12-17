@@ -451,7 +451,7 @@ theorem alternating : F alt = e := by
       have eqn := congrFun (fundamental alt) (n+1)
       change F alt (n+1) = F (tail alt) n + B (F alt) n at eqn
       rw [eqn, ht, Fscale, h, Be, scale, ih n (by omega)]
-      simp [scale, e]
+      cases n <;> simp [e]
 
 /- Hanna's signed recurrence. Positive columns are indexed by offset
    n and column k+1 so the upper sum index is always exactly n. -/
@@ -476,7 +476,7 @@ theorem signs (n j : Nat) (h : j ≤ n) : alt (n-j) * alt j = alt n := by
     | zero => simp [alt]
     | succ b ih =>
       unfold alt at *
-      rw [Int.pow_succ, ← Int.mul_assoc, ih, ← Int.pow_succ]
+      rw [Int.pow_succ, ← Int.mul_assoc, ih, ← Int.pow_succ, Nat.add_assoc]
   rw [add, Nat.sub_add_cancel h]
 
 theorem signRow (n j : Nat) (h : j ≤ n) : alt (n-j) = alt n * alt j := by
@@ -535,22 +535,140 @@ theorem unique (T : Nat → Nat → Int) (h : Hanna T) (m : Nat) :
         rw [heq] at ht
         omega
 
+/- Permutations as reversed words of decreasing value ranks.
+   For x ... y with y < x the inversion ends at x in ordinary order.
+   A witness either lies between x and y with rank below y, or occurs
+   after y in the reversed word with rank strictly between y and x. -/
+abbrev Word := List Nat
+def Fits (x : Nat) (p : Word) : Prop :=
+  ∀ (l : Word) (y : Nat) (r : Word), p = l ++ y :: r → y < x →
+    (∃ z ∈ l, z < y) ∨ (∃ z ∈ r, y < z ∧ z < x)
+
+def Good : Word → Prop
+  | [] => True
+  | x :: p => Fits x p ∧ Good p
+
+def state (p : Word) : St := fun y =>
+  ∃ l r : Word, p = l ++ y :: r ∧ ∀ z ∈ l, y ≤ z
+
+def bump (d x : Nat) := if x < d then x else x+1
+def ins (p : Word) (d : Nat) := d :: p.map (bump d)
+
+theorem bump_lt (d x y : Nat) : bump d x < bump d y ↔ x < y := by
+  unfold bump; split <;> split <;> omega
+
+theorem low (d x : Nat) : bump d x < d ↔ x < d := by
+  unfold bump; split <;> omega
+
+theorem splitMap {f : Nat → Nat} {p a b : Word} {y : Nat}
+    (h : p.map f = a ++ y :: b) :
+    ∃ l x r, p = l ++ x :: r ∧ l.map f = a ∧ f x = y ∧ r.map f = b := by
+  obtain ⟨l,t,ht,hl,he⟩ := List.map_eq_append_iff.mp h
+  obtain ⟨x,r,hr,hx,hb⟩ := List.map_eq_cons_iff.mp he
+  exact ⟨l,x,r,by rw [ht,hr],hl,hx,hb⟩
+
+theorem fitsMap (d x : Nat) (p : Word) : Fits (bump d x) (p.map (bump d)) ↔ Fits x p := by
+  constructor
+  · intro h l y r hp hy
+    have ht := h (l.map (bump d)) (bump d y) (r.map (bump d))
+      (by simp [hp]) ((bump_lt d y x).mpr hy)
+    simpa [List.mem_map, bump_lt] using ht
+  · intro h a y b hp hy
+    obtain ⟨l,z,r,hl,rfl,rfl,rfl⟩ := splitMap hp
+    simpa [List.mem_map, bump_lt] using h l z r hl ((bump_lt _ _ _).mp hy)
+
+theorem goodMap (d : Nat) (p : Word) : Good (p.map (bump d)) ↔ Good p := by
+  induction p <;> simp_all [Good, fitsMap]
+
+theorem stateIns (p : Word) (d : Nat) : state (ins p d) = put (state p) d := by
+  funext y
+  apply propext
+  constructor
+  · rintro ⟨l,r,h,hmin⟩
+    cases l with
+    | nil => exact Or.inl (List.cons.inj h).1.symm
+    | cons a l =>
+      obtain ⟨ha,hb⟩ := List.cons.inj h
+      obtain ⟨u,x,v,hu,rfl,rfl,rfl⟩ := splitMap hb
+      have hd := hmin a (by simp)
+      have hx : x < d := by unfold bump at hd; split at hd <;> omega
+      rw [show bump d x = x by simp [bump,hx]] at hmin ⊢
+      refine Or.inr ⟨hx,u,v,hu,?_⟩
+      intro z hz
+      have hh := hmin (bump d z) (by simp [hz])
+      unfold bump at hh; split at hh <;> omega
+  · rintro (rfl | ⟨hy,l,r,h,hm⟩)
+    · exact ⟨[],p.map (bump d),rfl,by simp⟩
+    · refine ⟨d :: l.map (bump d), r.map (bump d), by simp [ins,h,bump,hy], ?_⟩
+      intro z hz
+      rcases List.mem_cons.mp hz with rfl | hz
+      · omega
+      · obtain ⟨w,hw,rfl⟩ := List.mem_map.mp hz
+        have := hm w hw
+        unfold bump; split <;> omega
+
+theorem afterHead (a b : Word) (h : Good (a ++ b)) : Good b := by
+  induction a with
+  | nil => exact h
+  | cons _ _ ih => exact ih h.2
+
+theorem predecessor (p l r : Word) (y : Nat) (hg : Good p)
+    (hp : p = l ++ y :: r) (hm : ∀ z ∈ l, y ≤ z)
+    (hc : y+1 ∈ p) : y+1 ∈ r := by
+  rw [hp, List.mem_append, List.mem_cons] at hc
+  rcases hc with h | h | h
+  · obtain ⟨a,b,hl⟩ := List.mem_iff_append.mp h
+    rw [hp,hl,List.append_assoc,List.cons_append] at hg
+    have ht := afterHead a _ hg
+    rcases ht.1 b y r rfl (by omega) with ⟨z,hz,hlt⟩ | ⟨z,_,h1,h2⟩
+    · have := hm z (by simp [hl,hz])
+      omega
+    · omega
+  · omega
+  · exact h
+
+theorem fitsIns (n d : Nat) (p : Word) (hg : Good p)
+    (hc : ∀ i, i < n → i ∈ p) (hd : d ≤ n) :
+    Fits d (p.map (bump d)) ↔ ok (state p) d := by
+  constructor
+  · intro hf
+    cases d with
+    | zero => trivial
+    | succ y =>
+      rintro ⟨l,r,h,hm⟩
+      have hy : bump (y+1) y = y := by simp [bump]
+      rcases hf (l.map (bump (y+1))) y (r.map (bump (y+1)))
+          (by simp [h,hy]) (by omega) with ⟨z,hz,hlt⟩ | ⟨z,_,h1,h2⟩
+      · obtain ⟨w,hw,rfl⟩ := List.mem_map.mp hz
+        have := hm w hw
+        unfold bump at hlt; split at hlt <;> omega
+      · omega
+  · intro hok a z b h hz
+    obtain ⟨l,y,r,hl,rfl,rfl,rfl⟩ := splitMap h
+    have hy := (low d y).mp hz
+    by_cases hmin : ∀ w ∈ l, y ≤ w
+    · have hne : d ≠ y+1 := by
+        intro he; subst d; exact hok ⟨l,r,hl,hmin⟩
+      have hr := predecessor p l r y hg hl hmin (hc _ (by omega))
+      exact Or.inr ⟨bump d (y+1),List.mem_map.mpr ⟨_,hr,rfl⟩,
+        (bump_lt _ _ _).mpr (by omega),(low _ _).mpr (by omega)⟩
+    · apply Or.inl
+      apply Classical.byContradiction
+      intro hn
+      apply hmin
+      intro w hw
+      exact Nat.le_of_not_gt (fun hlt =>
+        hn ⟨bump d w,List.mem_map.mpr ⟨_,hw,rfl⟩,(bump_lt _ _ _).mpr hlt⟩)
+
+theorem insertRule (n d : Nat) (p : Word) (hc : ∀ i, i < n → i ∈ p) (hd : d ≤ n) :
+    Good (ins p d) ↔ Good p ∧ ok (state p) d := by
+  rw [ins, Good, goodMap]
+  exact ⟨fun h => ⟨h.2,(fitsIns n d p h.2 hc hd).mp h.1⟩,
+    fun h => ⟨(fitsIns n d p h.1 hc hd).mpr h.2,h.1⟩⟩
+
 #print axioms hannaU
 #print axioms unique
-#check List.append_eq_append_iff
-#check List.cons_eq_append_iff
-#check List.pairwise_map
-#check List.reverse_append
-#check List.map_eq_nil_iff
-#check List.pairwise_cons
-#check Int.natAbs_mul
-#check Int.natAbs_neg
-#check Int.natAbs_natCast
-#check Int.natAbs_one
-#check List.filter_cons
-#check List.flatMap_cons
-#check List.mem_flatMap
-#check List.mem_map
+#print axioms insertRule
 
 end
 end A101900
