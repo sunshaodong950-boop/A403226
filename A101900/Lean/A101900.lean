@@ -572,10 +572,17 @@ theorem fitsMap (d x : Nat) (p : Word) : Fits (bump d x) (p.map (bump d)) ↔ Fi
   · intro h l y r hp hy
     have ht := h (l.map (bump d)) (bump d y) (r.map (bump d))
       (by simp [hp]) ((bump_lt d y x).mpr hy)
-    simpa [List.mem_map, bump_lt] using ht
+    rcases ht with ⟨z,hz,hlt⟩ | ⟨z,hz,h1,h2⟩
+    · obtain ⟨w,hw,rfl⟩ := List.mem_map.mp hz
+      exact Or.inl ⟨w,hw,(bump_lt _ _ _).mp hlt⟩
+    · obtain ⟨w,hw,rfl⟩ := List.mem_map.mp hz
+      exact Or.inr ⟨w,hw,(bump_lt _ _ _).mp h1,(bump_lt _ _ _).mp h2⟩
   · intro h a y b hp hy
     obtain ⟨l,z,r,hl,rfl,rfl,rfl⟩ := splitMap hp
-    simpa [List.mem_map, bump_lt] using h l z r hl ((bump_lt _ _ _).mp hy)
+    rcases h l z r hl ((bump_lt _ _ _).mp hy) with ⟨w,hw,hlt⟩ | ⟨w,hw,h1,h2⟩
+    · exact Or.inl ⟨bump d w,List.mem_map.mpr ⟨w,hw,rfl⟩,(bump_lt _ _ _).mpr hlt⟩
+    · exact Or.inr ⟨bump d w,List.mem_map.mpr ⟨w,hw,rfl⟩,
+        (bump_lt _ _ _).mpr h1,(bump_lt _ _ _).mpr h2⟩
 
 theorem goodMap (d : Nat) (p : Word) : Good (p.map (bump d)) ↔ Good p := by
   induction p <;> simp_all [Good, fitsMap]
@@ -595,10 +602,10 @@ theorem stateIns (p : Word) (d : Nat) : state (ins p d) = put (state p) d := by
       rw [show bump d x = x by simp [bump,hx]] at hmin ⊢
       refine Or.inr ⟨hx,u,v,hu,?_⟩
       intro z hz
-      have hh := hmin (bump d z) (by simp [hz])
+      have hh := hmin (bump d z) (List.mem_cons.mpr (Or.inr (List.mem_map.mpr ⟨_,hz,rfl⟩)))
       unfold bump at hh; split at hh <;> omega
   · rintro (rfl | ⟨hy,l,r,h,hm⟩)
-    · exact ⟨[],p.map (bump d),rfl,by simp⟩
+    · exact ⟨[],_,rfl,by simp⟩
     · refine ⟨d :: l.map (bump d), r.map (bump d), by simp [ins,h,bump,hy], ?_⟩
       intro z hz
       rcases List.mem_cons.mp hz with rfl | hz
@@ -666,9 +673,140 @@ theorem insertRule (n d : Nat) (p : Word) (hc : ∀ i, i < n → i ∈ p) (hd : 
   exact ⟨fun h => ⟨h.2,(fitsIns n d p h.2 hc hd).mp h.1⟩,
     fun h => ⟨(fitsIns n d p h.1 hc hd).mpr h.2,h.1⟩⟩
 
+/- Exact enumeration, including completeness and absence of duplicates. -/
+def IsPerm (n : Nat) (p : Word) := p.Nodup ∧ ∀ i, i ∈ p ↔ i < n
+def shrink (d x : Nat) := if x < d then x else x-1
+
+theorem undo (d x : Nat) : shrink d (bump d x) = x := by
+  unfold shrink bump
+  split <;> split <;> omega
+
+theorem redo (d x : Nat) (hx : x ≠ d) : bump d (shrink d x) = x := by
+  unfold bump shrink
+  split <;> split <;> omega
+
+theorem mapND {α β : Type} (f : α → β) (p : List α) (h : p.Nodup)
+    (hf : ∀ x ∈ p, ∀ y ∈ p, f x = f y → x = y) : (p.map f).Nodup := by
+  induction p with
+  | nil => simp
+  | cons x xs ih =>
+    obtain ⟨hx,ht⟩ := List.nodup_cons.mp h
+    rw [List.map_cons,List.nodup_cons]
+    constructor
+    · intro hm
+      obtain ⟨y,hy,he⟩ := List.mem_map.mp hm
+      have heq := hf y (by simp [hy]) x (by simp) he
+      exact hx (heq ▸ hy)
+    · exact ih ht (fun a ha b hb => hf a (by simp [ha]) b (by simp [hb]))
+
+theorem permIns {n d : Nat} {p : Word} (hp : IsPerm n p) (hd : d ≤ n) :
+    IsPerm (n+1) (ins p d) := by
+  constructor
+  · rw [ins, List.nodup_cons]
+    constructor
+    · intro h
+      obtain ⟨x,_,hx⟩ := List.mem_map.mp h
+      unfold bump at hx; split at hx <;> omega
+    · apply mapND _ _ hp.1
+      intro x _ y _ h
+      simpa only [undo] using congrArg (shrink d) h
+  · intro i
+    rw [ins, List.mem_cons, List.mem_map]
+    constructor
+    · rintro (rfl | ⟨x,hx,rfl⟩)
+      · omega
+      · have := (hp.2 x).mp hx
+        unfold bump; split <;> omega
+    · intro hi
+      by_cases h : i = d
+      · exact Or.inl h
+      · exact Or.inr ⟨shrink d i,(hp.2 _).mpr (by unfold shrink; split <;> omega),redo d i h⟩
+
+theorem peel {n d : Nat} {q : Word} (hp : IsPerm (n+1) (d::q)) :
+    ∃ p, IsPerm n p ∧ d ≤ n ∧ ins p d = d::q := by
+  obtain ⟨hn,hq⟩ := List.nodup_cons.mp hp.1
+  have hd := (hp.2 d).mp (by simp)
+  have hne : ∀ x ∈ q, x ≠ d := fun x hx he => hn (he ▸ hx)
+  refine ⟨q.map (shrink d),⟨?_,?_⟩,by omega,?_⟩
+  · apply mapND _ _ hq
+    intro x hx y hy he
+    simpa only [redo _ _ (hne x hx),redo _ _ (hne y hy)] using congrArg (bump d) he
+  · intro i
+    rw [List.mem_map]
+    constructor
+    · rintro ⟨x,hx,rfl⟩
+      have := (hp.2 x).mp (by simp [hx])
+      have h := hne x hx
+      unfold shrink; split <;> omega
+    · intro hi
+      refine ⟨bump d i,?_,undo d i⟩
+      have := (hp.2 (bump d i)).mpr (by unfold bump; split <;> omega)
+      rcases List.mem_cons.mp this with he | he
+      · unfold bump at he; split at he <;> omega
+      · exact he
+  · rw [ins,List.map_map]
+    have hh : q.map (bump d ∘ shrink d) = q.map id :=
+      List.map_congr_left (fun x hx => redo d x (hne x hx))
+    rw [hh,List.map_id]
+
+def children (n : Nat) (p : Word) := (List.range (n+1)).map (ins p)
+def perms : Nat → List Word
+  | 0 => [[]]
+  | n+1 => (perms n).flatMap (children n)
+
+theorem memPerms (n : Nat) (p : Word) : p ∈ perms n ↔ IsPerm n p := by
+  induction n generalizing p with
+  | zero =>
+    cases p with
+    | nil => simp [perms, IsPerm]
+    | cons d q =>
+      constructor
+      · simp [perms]
+      · intro h; have := (h.2 d).mp (by simp); omega
+  | succ n ih =>
+    rw [perms,List.mem_flatMap]
+    constructor
+    · rintro ⟨q,hq,hm⟩
+      obtain ⟨d,hd,rfl⟩ := List.mem_map.mp hm
+      exact permIns ((ih q).mp hq) (Nat.le_of_lt_succ (List.mem_range.mp hd))
+    · intro hp
+      cases p with
+      | nil => have := (hp.2 0).mpr (by omega); simp at this
+      | cons d q =>
+        obtain ⟨p,hp',hd,he⟩ := peel hp
+        exact ⟨p,(ih p).mpr hp',List.mem_map.mpr ⟨d,List.mem_range.mpr (by omega),he⟩⟩
+
+theorem insInj {p q : Word} {a b : Nat} (h : ins p a = ins q b) : p = q ∧ a = b := by
+  obtain ⟨hab,he⟩ := List.cons.inj h
+  subst b
+  have hh := congrArg (List.map (shrink a)) he
+  have comp : shrink a ∘ bump a = id := funext (undo a)
+  exact ⟨by simpa [List.map_map,comp] using hh,rfl⟩
+
+theorem permsND (n : Nat) : (perms n).Nodup := by
+  induction n with
+  | zero => simp [perms]
+  | succ n ih =>
+    rw [perms]
+    generalize perms n = ps at ih ⊢
+    induction ps with
+    | nil => simp
+    | cons p ps inner =>
+      obtain ⟨hp,ht⟩ := List.nodup_cons.mp ih
+      rw [List.flatMap_cons,List.Nodup,List.pairwise_append]
+      refine ⟨mapND (ins p) _ List.nodup_range (fun _ _ _ _ he => (insInj he).2),
+        inner ht,?_⟩
+      intro x hx y hy he
+      obtain ⟨d,_,rfl⟩ := List.mem_map.mp hx
+      obtain ⟨q,hq,hq'⟩ := List.mem_flatMap.mp hy
+      obtain ⟨b,_,rfl⟩ := List.mem_map.mp hq'
+      exact hp ((insInj he).1.symm ▸ hq)
+
 #print axioms hannaU
 #print axioms unique
 #print axioms insertRule
+#print axioms memPerms
+#print axioms permsND
 
 end
 end A101900
