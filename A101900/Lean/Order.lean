@@ -44,9 +44,21 @@ theorem turn_mem {n z : Nat} {p : Word} :
     z ∈ turn n p ↔ ∃ t ∈ p, revRank n t = z := by
   simp [turn,List.mem_map]
 
+theorem reverseND (p : Word) (hp : p.Nodup) : p.reverse.Nodup := by
+  induction p with
+  | nil => simp
+  | cons x xs ih =>
+    obtain ⟨hx,ht⟩ := List.nodup_cons.mp hp
+    rw [List.reverse_cons,List.Nodup,List.pairwise_append]
+    refine ⟨ih ht,by simp,?_⟩
+    intro a ha b hb he
+    have hbx : b = x := by simpa using hb
+    have hm : a ∈ xs := List.mem_reverse.mp ha
+    exact hx ((he.trans hbx) ▸ hm)
+
 theorem turn_perm {n : Nat} {p : Word} (hp : IsPerm n p) : IsPerm n (turn n p) := by
   constructor
-  · apply mapND _ _ hp.1.reverse
+  · apply mapND _ _ (reverseND p hp.1)
     intro x hx y hy he
     have h1 := (hp.2 x).mp (List.mem_reverse.mp hx)
     have h2 := (hp.2 y).mp (List.mem_reverse.mp hy)
